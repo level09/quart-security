@@ -14,6 +14,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   signed cookies were only rewritten when the session changed. Requests now
   extend all of them, at most every tenth of the lifetime (five minutes at
   most), so the lifetime is an idle timeout.
+- `bcrypt` is a direct dependency. libpass 1.9.5.post0 is a shim with no
+  `bcrypt` extra, so a fresh install had no bcrypt and legacy bcrypt password
+  hashes could not be verified.
 
 ### Added
 
