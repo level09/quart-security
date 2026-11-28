@@ -142,6 +142,10 @@ Core:
 - `SECURITY_COOKIE_SECURE` (default: `True`; sets `SESSION_COOKIE_SECURE`)
 - `SECURITY_FRESHNESS` (default: `60` minutes)
 
+Session lifetime:
+- `PERMANENT_SESSION_LIFETIME` (Quart's setting) is an idle timeout: a session expires that long after its last request. Active sessions are extended at most every tenth of the lifetime (five minutes at most), which also rewrites a server-side session store's TTL or a signed cookie.
+- `SECURITY_SESSION_MAX_AGE` (default: `8` hours; `None` disables it) ends a session that long after its last sign-in or `/verify`, however active. OWASP suggests 4 to 8 hours for an application used through a working day.
+
 A route with `auth_required(fresh=True)` needs a sign-in younger than `SECURITY_FRESHNESS`. Older sessions visiting it are sent to `/verify?next=<page>` to enter their password again, or use a passkey through `/wan-verify`, and then land back on the page. Failed attempts there count toward the login lockout. A user with neither is offered a sign-out. API calls to a stale route get 401, and a stale form POST goes to `/verify` without `next`.
 
 Password reset and email confirmation:
@@ -346,6 +350,7 @@ methods must implement this contract and propagate storage errors:
 | `get(token)` | Return unexpired state or None. |
 | `pop(token)` | Atomically consume unexpired state; exactly one caller receives it. |
 | `claim(token, ttl=seconds)` | Atomically reserve a key; return False while another unexpired claim exists. |
+| `touch(token, ttl=seconds)` | Optional. Make unexpired state expire `ttl` seconds from now; never revive expired state. Without it, sessions expire `PERMANENT_SESSION_LIFETIME` after sign-in whatever the activity. |
 
 A process-local dictionary is suitable only for tests. Custom datastores must also
 provide `record_auth_failure(user, max_attempts=..., lockout_minutes=...)` as an

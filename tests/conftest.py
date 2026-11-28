@@ -188,6 +188,10 @@ class MemoryStateStore:
         record = self.records.pop(token, None)
         return record[0] if record and record[1] > time.time() else None
 
+    async def touch(self, token, *, ttl):
+        if await self.get(token) is not None:
+            self.records[token] = (self.records[token][0], time.time() + ttl)
+
     async def claim(self, token, *, ttl):
         if await self.get(token) is not None:
             return False

@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [2.5.0] - 2026-11-28
+
+### Fixed
+
+- An active user was signed out `PERMANENT_SESSION_LIFETIME` after signing in,
+  mid-work. The session's authentication record expired at sign-in plus the
+  lifetime and was never extended, and server-side stores (a Redis TTL) and
+  signed cookies were only rewritten when the session changed. Requests now
+  extend all of them, at most every tenth of the lifetime (five minutes at
+  most), so the lifetime is an idle timeout.
+
+### Added
+
+- `SECURITY_SESSION_MAX_AGE` (default 8 hours, `None` to disable) ends a session
+  that long after its last sign-in or `/verify`, however active, so an idle
+  timeout that slides never keeps a session open forever.
+- `SQLAlchemyStateStore.touch(token, ttl=...)`. Custom state stores may add it to
+  get sliding sessions; without it they keep the old behavior.
+
+### Changed
+
+- A session with no sign-in time (`_auth_at`, written by every sign-in since
+  1.4.1) is signed out once on upgrade.
+
 ## [2.4.0] - 2026-11-17
 
 ### Added

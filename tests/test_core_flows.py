@@ -233,7 +233,8 @@ async def test_stale_session_cannot_change_mfa(client_two_factor):
         form={"email": "user@example.com", "password": "correct-password"},
     )
     async with client_two_factor.session_transaction() as sess:
-        sess["_auth_at"] = 0
+        # Past SECURITY_FRESHNESS, within SECURITY_SESSION_MAX_AGE.
+        sess["_auth_at"] = int(time.time()) - 7200
 
     response = await client_two_factor.get("/tf-setup")
 

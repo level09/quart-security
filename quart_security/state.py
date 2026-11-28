@@ -3,7 +3,7 @@
 import secrets
 import time
 
-from sqlalchemy import JSON, BigInteger, String, delete, select
+from sqlalchemy import JSON, BigInteger, String, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -41,6 +41,16 @@ class SQLAlchemyStateStore:
         )
         await self.datastore.commit()
         return token
+
+    async def touch(self, token, *, ttl):
+        """Extend a live token to expire `ttl` seconds from now."""
+        now = int(time.time())
+        await self.datastore.session.execute(
+            update(SecurityState)
+            .where(SecurityState.token == token, SecurityState.expires_at > now)
+            .values(expires_at=now + ttl)
+        )
+        await self.datastore.commit()
 
     async def get(self, token):
         return await self.datastore.session.scalar(

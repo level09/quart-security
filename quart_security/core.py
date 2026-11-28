@@ -237,6 +237,9 @@ class Security:
             "SECURITY_WAN_EXPECTED_ORIGIN": None,
             "SECURITY_WAN_REQUIRE_USER_VERIFICATION": True,
             "SECURITY_FRESHNESS": timedelta(minutes=60),
+            # Absolute session limit from sign-in, whatever the activity; OWASP's
+            # range for a full-day application is 4 to 8 hours. None disables it.
+            "SECURITY_SESSION_MAX_AGE": timedelta(hours=8),
             "SECURITY_LOGIN_MAX_ATTEMPTS": 5,
             "SECURITY_LOCKOUT_MINUTES": 15,
             "SECURITY_POST_LOGIN_VIEW": "/",
@@ -261,6 +264,16 @@ class Security:
             g._current_user = AnonymousUser()
             return
 
+        now = int(time.time())
+        auth_at = session.get("_auth_at", 0)
+        max_age = current_app.config["SECURITY_SESSION_MAX_AGE"]
+        until = None if max_age is None else auth_at + int(max_age.total_seconds())
+        if until is not None and now >= until:
+            await self.state_store.pop(session.get("_id"))
+            session.clear()
+            g._current_user = AnonymousUser()
+            return
+
         user = await maybe_await(self.datastore.find_user(fs_uniquifier=user_id))
         if user is None or not getattr(user, "active", True):
             session.clear()
@@ -271,7 +284,26 @@ class Security:
         ):
             user.tf_totp_secret = encrypt_totp_secret(user.tf_totp_secret)
             await maybe_await(self.datastore.commit())
+        await self._slide_session(now, auth_at, until)
         g._current_user = user
+
+    async def _slide_session(self, now, auth_at, until):
+        """Make PERMANENT_SESSION_LIFETIME an idle timeout, not one from sign-in.
+
+        The token's expiry is extended, and the session is marked modified so a
+        server-side store (Redis TTL) or a signed cookie is rewritten too. At most
+        once per tenth of the lifetime (5 minutes at most), so an active user costs
+        one write per interval, not one per request.
+        """
+        touch = getattr(self.state_store, "touch", None)
+        lifetime = int(current_app.permanent_session_lifetime.total_seconds())
+        if touch is None or now - session.get("_seen", auth_at) < min(
+            300, lifetime // 10
+        ):
+            return
+        ttl = lifetime if until is None else min(lifetime, until - now)
+        await touch(session.get("_id"), ttl=ttl)
+        session["_seen"] = now
 
     async def login_user(self, user, fresh=True):
         app = current_app._get_current_object()
