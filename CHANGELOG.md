@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [2.6.0] - 2026-12-05
+
+- Set `SECURITY_WAN_PREFER_ML_DSA` to offer ML-DSA-44, -65 and -87 during passkey enrollment with classical fallback. Inspect stored keys with `quart_security.webauthn.credential_algorithm`.
+- Enforce the algorithms offered for each registration challenge. Registrations in progress during the upgrade may need to restart.
+- Require `webauthn>=3.0.1`.
+
 ## [2.5.0] - 2026-11-28
 
 ### Fixed

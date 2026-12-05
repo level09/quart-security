@@ -4,7 +4,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "quart-security"
-version = "2.5.0"
+version = "2.6.0"
 description = "Native async auth for Quart"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -20,7 +20,7 @@ dependencies = [
   "bcrypt>=4.0",
   "pyotp>=2.9",
   "qrcode[pil]>=8.0",
-  "webauthn>=2.7",
+  "webauthn>=3.0.1",
   "cryptography>=50.0.0",
   "cbor2>=5.9.0",
   "wtforms>=3.3",

@@ -68,6 +68,7 @@ async def begin_registration(
     challenge: bytes,
     existing_credentials=None,
     discoverable: bool = False,
+    prefer_ml_dsa: bool = False,
 ):
     api = _require_webauthn()
 
@@ -91,6 +92,19 @@ async def begin_registration(
         "exclude_credentials": exclude_credentials,
     }
 
+    if prefer_ml_dsa:
+        from webauthn.helpers.cose import COSEAlgorithmIdentifier as Alg
+        from webauthn.registration.generate_registration_options import (
+            default_supported_pub_key_algs,
+        )
+
+        kwargs["supported_pub_key_algs"] = [
+            Alg.ML_DSA_44,
+            Alg.ML_DSA_65,
+            Alg.ML_DSA_87,
+            *default_supported_pub_key_algs,
+        ]
+
     if discoverable:
         kwargs["authenticator_selection"] = api["AuthenticatorSelectionCriteria"](
             resident_key=api["ResidentKeyRequirement"].REQUIRED,
@@ -100,15 +114,30 @@ async def begin_registration(
     return api["generate_registration_options"](**kwargs)
 
 
+def credential_algorithm(public_key: bytes) -> int:
+    """Return the COSE algorithm ID from a stored WebAuthn public key."""
+    from webauthn.helpers import decode_credential_public_key
+
+    return int(decode_credential_public_key(public_key).alg)
+
+
 async def complete_registration(
     credential,
     challenge,
     rp_id,
     expected_origin,
     require_user_verification: bool = True,
+    supported_pub_key_algs=None,
 ):
     api = _require_webauthn()
+    from webauthn.registration.generate_registration_options import (
+        default_supported_pub_key_algs,
+    )
+
     verification = api["verify_registration_response"](
+        supported_pub_key_algs=default_supported_pub_key_algs
+        if supported_pub_key_algs is None
+        else supported_pub_key_algs,
         credential=credential,
         expected_challenge=challenge,
         expected_rp_id=rp_id,

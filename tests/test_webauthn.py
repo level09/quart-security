@@ -10,6 +10,7 @@ def _registration_options(challenge: bytes, user_id: bytes = b"user-handle"):
         "challenge": wan.bytes_to_base64url(challenge),
         "user": {"id": wan.bytes_to_base64url(user_id), "name": "user@example.com"},
         "excludeCredentials": [],
+        "pubKeyCredParams": [{"type": "public-key", "alg": -7}],
     }
 
 
@@ -32,7 +33,13 @@ async def test_wan_register_creates_credential(
         )
 
     async def fake_begin_registration(
-        user, rp_id, rp_name, challenge, existing_credentials=None, discoverable=False
+        user,
+        rp_id,
+        rp_name,
+        challenge,
+        existing_credentials=None,
+        discoverable=False,
+        prefer_ml_dsa=False,
     ):
         return {"challenge": challenge}
 
@@ -44,6 +51,7 @@ async def test_wan_register_creates_credential(
         challenge,
         rp_id,
         expected_origin,
+        supported_pub_key_algs,
         require_user_verification=True,
     ):
         return {

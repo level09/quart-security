@@ -232,6 +232,7 @@ class Security:
             "SECURITY_MULTI_FACTOR_RECOVERY_CODES_N": 3,
             "SECURITY_WAN_ALLOW_AS_FIRST_FACTOR": True,
             "SECURITY_WAN_ALLOW_AS_MULTI_FACTOR": True,
+            "SECURITY_WAN_PREFER_ML_DSA": False,
             "SECURITY_WAN_RP_ID": None,
             "SECURITY_WAN_RP_NAME": None,
             "SECURITY_WAN_EXPECTED_ORIGIN": None,

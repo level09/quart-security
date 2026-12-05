@@ -178,6 +178,7 @@ WebAuthn:
 - `SECURITY_WEBAUTHN`
 - `SECURITY_WAN_ALLOW_AS_FIRST_FACTOR`
 - `SECURITY_WAN_ALLOW_AS_MULTI_FACTOR`
+- `SECURITY_WAN_PREFER_ML_DSA` (default `False`). Set to `True` to offer ML-DSA-44, -65 and -87 before classical algorithms during enrollment. Provider support varies. Existing passkeys keep their algorithm. Check `quart_security.webauthn.credential_algorithm(credential.public_key)` for the selected COSE ID (-48, -49 and -50 respectively). Allow several kilobytes per public key in your datastore. Configure hybrid TLS separately at your HTTPS endpoint.
 - `SECURITY_WAN_RP_ID` (optional override)
 - `SECURITY_WAN_RP_NAME` (optional override)
 - `SECURITY_WAN_EXPECTED_ORIGIN` (optional override)

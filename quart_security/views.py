@@ -1296,11 +1296,15 @@ async def wan_register():
             challenge=challenge,
             existing_credentials=registered_credentials,
             discoverable=(requested_usage == "primary"),
+            prefer_ml_dsa=current_app.config["SECURITY_WAN_PREFER_ML_DSA"],
         )
         credential_options = wan.options_to_json_dict(options)
 
         await _set_wan_state(
             "wan_register_state",
+            algorithms=[
+                param["alg"] for param in credential_options["pubKeyCredParams"]
+            ],
             challenge=wan.bytes_to_base64url(challenge),
             name=form.name.data.strip(),
             usage=requested_usage,
@@ -1340,6 +1344,7 @@ async def wan_register_response():
     try:
         verification = await wan.complete_registration(
             credential_payload,
+            supported_pub_key_algs=state["algorithms"],
             challenge=wan.base64url_to_bytes(state["challenge"]),
             rp_id=_webauthn_rp_id(),
             expected_origin=_webauthn_expected_origin(),
