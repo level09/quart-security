@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [2.7.0] - 2026-12-24
+
+- Add `sign_in`, `verify_second_factor`, `register_account` and `csrf_token`: the steps behind `/login`, `/tf-validate`, `/register` and the form token, for apps that answer with JSON. The HTML routes now call the same functions and behave as before.
+
 ## [2.6.0] - 2026-12-05
 
 - Set `SECURITY_WAN_PREFER_ML_DSA` to offer ML-DSA-44, -65 and -87 during passkey enrollment with classical fallback. Inspect stored keys with `quart_security.webauthn.credential_algorithm`.

@@ -256,8 +256,22 @@ from quart_security import (
     user_registered,
     user_register_conflict,
     url_for_security,
+    SignIn,
+    sign_in,
+    verify_second_factor,
+    register_account,
+    csrf_token,
 )
 ```
+
+### Your own sign-in routes
+
+`/login`, `/register` and `/tf-validate` render HTML. A JSON API calls the functions behind them, inside a request, and gets the same lockout, timing, two-factor and session handling:
+
+- `await sign_in(email, password)` returns `SignIn.SIGNED_IN`, `SECOND_FACTOR` or `INVALID`. After `SECOND_FACTOR` the user is not signed in yet. Answer every `INVALID` with one message.
+- `await verify_second_factor(code)` takes an authenticator or recovery code and returns `SIGNED_IN`, `INVALID`, `LOCKED`, or `EXPIRED` when the password step must be repeated.
+- `await register_account(email, password, name="")` returns a list of errors, empty when accepted. An email that already has an account is accepted too, so your answer does not reveal it. It answers 404 unless `SECURITY_REGISTERABLE` is on.
+- `csrf_token()` returns the session's CSRF token. These functions do not check it: your routes must. Signing in replaces the session, so fetch a new token afterwards.
 
 ## Testing
 

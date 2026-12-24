@@ -21,6 +21,13 @@ from .signals import (
 )
 from .state import SecurityState, SQLAlchemyStateStore
 from .utils import normalize_email, url_for_security
+from .views import (
+    SignIn,
+    csrf_token,
+    register_account,
+    sign_in,
+    verify_second_factor,
+)
 
 __all__ = [
     "Security",
@@ -44,4 +51,9 @@ __all__ = [
     "user_register_conflict",
     "url_for_security",
     "normalize_email",
+    "SignIn",
+    "sign_in",
+    "verify_second_factor",
+    "register_account",
+    "csrf_token",
 ]

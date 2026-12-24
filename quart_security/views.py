@@ -10,6 +10,7 @@ import json
 import secrets
 import time
 import uuid
+from enum import StrEnum
 from urllib.parse import urlsplit
 
 from quart import (
@@ -51,7 +52,13 @@ from .signals import (
     user_register_conflict,
     user_registered,
 )
-from .utils import maybe_await, naive_utcnow, normalize_email, url_for_security
+from .utils import (
+    is_email,
+    maybe_await,
+    naive_utcnow,
+    normalize_email,
+    url_for_security,
+)
 
 security_bp = Blueprint("security", __name__, template_folder="templates")
 
@@ -131,12 +138,17 @@ async def _enforce_csrf(submitted_token: str | None = None):
         abort(400)
 
 
-def _ensure_csrf_token() -> str:
-    csrf_token = session.get("_csrf_token")
-    if not csrf_token:
-        csrf_token = secrets.token_urlsafe(32)
-        session["_csrf_token"] = csrf_token
-    return csrf_token
+def csrf_token() -> str:
+    """The session's CSRF token, created on first use."""
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+# The name before 2.7.0, which apps imported although it was private.
+_ensure_csrf_token = csrf_token
 
 
 def _safe_redirect_target(candidate: str | None, fallback: str = "/") -> str:
@@ -162,15 +174,20 @@ def _safe_redirect_target(candidate: str | None, fallback: str = "/") -> str:
 NEXT_TTL_SECONDS = 600
 
 
-async def _complete_login(user):
-    """Log the user in and send them where `/login?next=` asked, if it was safe."""
-    # login_user clears the session, so read the target first.
-    target, stored_at = session.pop("security_next", None) or (None, 0)
+def _next_target() -> str:
+    """Where `/login?next=` asked to go, if it was safe. Signing in clears the
+    session, so read it first."""
+    target, stored_at = session.get("security_next") or (None, 0)
     if time.time() - stored_at > NEXT_TTL_SECONDS:
         target = None
-    await _security.login_user(user)
     fallback = _resolve_redirect("SECURITY_POST_LOGIN_VIEW", "login")
-    return redirect(_safe_redirect_target(target, fallback=fallback))
+    return _safe_redirect_target(target, fallback=fallback)
+
+
+async def _complete_login(user):
+    target = _next_target()
+    await _security.login_user(user)
+    return redirect(target)
 
 
 RESET_SUBJECT = "Reset your password"
@@ -283,7 +300,6 @@ async def _start_second_factor(user):
     session["tf_user_id"] = await _security.state_store.put(
         {"user_id": user.get_id()}, ttl=300
     )
-    return redirect(url_for_security("two_factor_token_validation"))
 
 
 def _awaiting_confirmation(user) -> bool:
@@ -500,6 +516,156 @@ def _format_webauthn_credential(credential) -> dict:
     }
 
 
+class SignIn(StrEnum):
+    """What `sign_in` and `verify_second_factor` answer."""
+
+    SIGNED_IN = "signed_in"
+    SECOND_FACTOR = "second_factor"
+    INVALID = "invalid"
+    LOCKED = "locked"
+    EXPIRED = "expired"
+
+
+async def sign_in(email: str, password: str) -> SignIn:
+    """Check an email and password and sign the user in, with lockout, constant
+    work for unknown accounts, and the second factor if the user has one.
+
+    INVALID covers every failure and must be answered with one message. After
+    SECOND_FACTOR the user is not signed in until `verify_second_factor`.
+    """
+    user = await _find_user(email=normalize_email(email))
+
+    # A locked account fails like a wrong password, after the same work: a
+    # distinct "locked" answer would only ever appear for real accounts.
+    locked = user is not None and _account_is_locked(user)
+    if user and not locked and getattr(user, "locked_until", None):
+        # Lock expired, reset
+        user.failed_login_count = 0
+        user.locked_until = None
+        await _commit()
+
+    # Always run one verify, so response time does not reveal which emails
+    # have an active account. An unconfirmed account fails like an unknown
+    # one: otherwise registering an email and trying its password would
+    # tell whether the email already had an account.
+    known = (
+        user is not None
+        and getattr(user, "active", True)
+        and not _awaiting_confirmation(user)
+        and not locked
+    )
+    password_ok = await verify_password_async(
+        password,
+        user.password if known else await unknown_user_hash_async(),
+    )
+    if known and password_ok:
+        # Transparent rehash: upgrade weak/legacy hash on successful login
+        if password_needs_rehash(user.password):
+            user.password = await hash_password_async(password)
+            await _commit()
+
+        if _needs_second_factor(user):
+            await _start_second_factor(user)
+            return SignIn.SECOND_FACTOR
+
+        await _reset_auth_failures(user)
+        await _security.login_user(user)
+        return SignIn.SIGNED_IN
+
+    # Track failed login after the response: the write happens only for real
+    # accounts, and its time must not tell them apart.
+    if user and not locked:
+        _defer(_record_failure_job, user.get_id())
+    return SignIn.INVALID
+
+
+async def _second_factor_user():
+    """The user whose password was accepted in this session, or None."""
+    state_token = session.get("tf_user_id")
+    state = (
+        await _security.state_store.get(state_token)
+        if isinstance(state_token, str)
+        else None
+    )
+    user = (
+        await _find_user(fs_uniquifier=state["user_id"])
+        if state and state.get("user_id")
+        else None
+    )
+    if user is None or not getattr(user, "active", True):
+        session.pop("tf_user_id", None)
+        return None
+    return user
+
+
+async def verify_second_factor(code: str) -> SignIn:
+    """Finish a sign-in that `sign_in` answered with SECOND_FACTOR, given an
+    authenticator or recovery code. EXPIRED means start again with the password."""
+    user = await _second_factor_user()
+    if user is None or not current_app.config.get("SECURITY_TWO_FACTOR", False):
+        return SignIn.EXPIRED
+    if _account_is_locked(user):
+        return SignIn.LOCKED
+    code = code.strip()
+    valid = bool(
+        code
+        and getattr(user, "tf_totp_secret", None)
+        and await _verify_totp_once(user.tf_totp_secret, code, user)
+    )
+    if (
+        not valid
+        and code
+        and current_app.config.get("SECURITY_MULTI_FACTOR_RECOVERY_CODES", True)
+    ):
+        valid = await _consume_recovery_code(user, code)
+    if not valid:
+        await _record_auth_failure(user)
+        return SignIn.INVALID
+    if await _pop_wan_state("tf_user_id") is None:
+        return SignIn.EXPIRED
+    await _reset_auth_failures(user)
+    await _security.login_user(user)
+    return SignIn.SIGNED_IN
+
+
+async def register_account(email: str, password: str, name: str = "") -> list[str]:
+    """Create an account, or return why the email or password was refused.
+
+    An email that already has an account is not an error: the caller must answer
+    the same either way. With SECURITY_CONFIRMABLE the account can sign in once
+    its email is confirmed.
+    """
+    if not current_app.config.get("SECURITY_REGISTERABLE", False):
+        abort(404)
+    email = normalize_email(email)
+    if not is_email(email):
+        return ["Enter a valid email address."]
+    # Password checks come first and an existing email gets the same answer as
+    # a new one, after the same hashing work, so the form never reveals which
+    # emails have an account.
+    errors = await _password_errors(password)
+    if errors:
+        return errors
+
+    password = await hash_password_async(password)
+    app = current_app._get_current_object()
+    confirmable = current_app.config.get("SECURITY_CONFIRMABLE")
+    if confirmable:
+        raw, confirm_link = _new_link("confirm_email")
+        recoverable = current_app.config.get("SECURITY_RECOVERABLE")
+        links = {
+            "confirm": confirm_link,
+            "login": _public_url("login"),
+            "reset": _public_url("forgot_password") if recoverable else None,
+        }
+        _defer(_register_job, app, email, password, name, raw, links)
+    else:
+        # Without confirmation the new account signs in at once, which
+        # reveals it anyway; create it before answering.
+        await _register_job(app, email, password, name, None, {})
+    return []
+
+
 @security_bp.route("/login", methods=["GET", "POST"])
 async def login():
     form = await _security.login_form_cls.from_formdata()
@@ -519,47 +685,12 @@ async def login():
             session.pop("security_next", None)
 
     if _is_post() and form.validate():
-        user = await _find_user(email=normalize_email(form.email.data))
-
-        # A locked account fails like a wrong password, after the same work: a
-        # distinct "locked" answer would only ever appear for real accounts.
-        locked = user is not None and _account_is_locked(user)
-        if user and not locked and getattr(user, "locked_until", None):
-            # Lock expired, reset
-            user.failed_login_count = 0
-            user.locked_until = None
-            await _commit()
-
-        # Always run one verify, so response time does not reveal which emails
-        # have an active account. An unconfirmed account fails like an unknown
-        # one: otherwise registering an email and trying its password would
-        # tell whether the email already had an account.
-        known = (
-            user is not None
-            and getattr(user, "active", True)
-            and not _awaiting_confirmation(user)
-            and not locked
-        )
-        password_ok = await verify_password_async(
-            form.password.data,
-            user.password if known else await unknown_user_hash_async(),
-        )
-        if known and password_ok:
-            # Transparent rehash: upgrade weak/legacy hash on successful login
-            if password_needs_rehash(user.password):
-                user.password = await hash_password_async(form.password.data)
-                await _commit()
-
-            if _needs_second_factor(user):
-                return await _start_second_factor(user)
-
-            await _reset_auth_failures(user)
-            return await _complete_login(user)
-
-        # Track failed login after the response: the write happens only for real
-        # accounts, and its time must not tell them apart.
-        if user and not locked:
-            _defer(_record_failure_job, user.get_id())
+        target = _next_target()
+        result = await sign_in(form.email.data, form.password.data)
+        if result is SignIn.SIGNED_IN:
+            return redirect(target)
+        if result is SignIn.SECOND_FACTOR:
+            return redirect(url_for_security("two_factor_token_validation"))
 
         if current_app.config.get("SECURITY_CONFIRMABLE"):
             # One message for every failure, so it never says which case applied.
@@ -582,11 +713,8 @@ async def register():
     await _enforce_csrf(getattr(form, "_submitted_csrf", None))
 
     if _is_post() and form.validate():
-        email = normalize_email(form.email.data)
-        # Password checks come first and an existing email gets the same answer as
-        # a new one, after the same hashing work, so the form never reveals which
-        # emails have an account.
-        errors = await _password_errors(form.password.data)
+        name = (form.name.data or "").strip() if hasattr(form, "name") else ""
+        errors = await register_account(form.email.data, form.password.data, name)
         if errors:
             for error in errors:
                 await flash(error, "error")
@@ -594,25 +722,7 @@ async def register():
                 "security/register_user.html", register_user_form=form
             )
 
-        password = await hash_password_async(form.password.data)
-        name = (form.name.data or "").strip() if hasattr(form, "name") else ""
-        app = current_app._get_current_object()
-        confirmable = current_app.config.get("SECURITY_CONFIRMABLE")
-        if confirmable:
-            raw, confirm_link = _new_link("confirm_email")
-            recoverable = current_app.config.get("SECURITY_RECOVERABLE")
-            links = {
-                "confirm": confirm_link,
-                "login": _public_url("login"),
-                "reset": _public_url("forgot_password") if recoverable else None,
-            }
-            _defer(_register_job, app, email, password, name, raw, links)
-        else:
-            # Without confirmation the new account signs in at once, which
-            # reveals it anyway; create it before answering.
-            await _register_job(app, email, password, name, None, {})
-
-        if confirmable:
+        if current_app.config.get("SECURITY_CONFIRMABLE"):
             await flash("Check your email to confirm your account.", "success")
         else:
             await flash("Registration successful. Please log in.", "success")
@@ -1102,51 +1212,26 @@ async def two_factor_token_validation():
 
     form = await TwoFactorVerifyForm.from_formdata()
     await _enforce_csrf(getattr(form, "_submitted_csrf", None))
-    state_token = session.get("tf_user_id")
-    tf_state = (
-        await _security.state_store.get(state_token)
-        if isinstance(state_token, str)
-        else None
-    )
-    if not tf_state:
-        session.pop("tf_user_id", None)
-        return redirect(url_for_security("login"))
-    user_id = tf_state.get("user_id")
-    if not user_id:
-        return redirect(url_for_security("login"))
-
-    user = await _find_user(fs_uniquifier=user_id)
-    if user is None or not getattr(user, "active", True):
-        session.pop("tf_user_id", None)
-        return redirect(url_for_security("login"))
-    if _account_is_locked(user):
-        await flash("Account temporarily locked. Try again later.", "error")
-        return redirect(url_for_security("login"))
-
     if _is_post():
         form_data = await request.form
-        token = (form_data.get("code") or form_data.get("token") or "").strip()
-        valid = False
+        code = form_data.get("code") or form_data.get("token") or ""
+        target = _next_target()
+        result = await verify_second_factor(code)
+        if result is SignIn.SIGNED_IN:
+            return redirect(target)
+        if result is SignIn.INVALID:
+            await flash("Invalid code", "error")
+    else:
+        user = await _second_factor_user()
+        if user is None:
+            result = SignIn.EXPIRED
+        else:
+            result = SignIn.LOCKED if _account_is_locked(user) else None
 
-        if token and getattr(user, "tf_totp_secret", None):
-            valid = await _verify_totp_once(user.tf_totp_secret, token, user)
-
-        if (
-            not valid
-            and token
-            and current_app.config.get("SECURITY_MULTI_FACTOR_RECOVERY_CODES", True)
-        ):
-            valid = await _consume_recovery_code(user, token)
-
-        if valid:
-            if await _pop_wan_state("tf_user_id") is None:
-                return redirect(url_for_security("login"))
-            session.pop("tf_user_id", None)
-            await _reset_auth_failures(user)
-            return await _complete_login(user)
-
-        await _record_auth_failure(user)
-        await flash("Invalid code", "error")
+    if result is SignIn.LOCKED:
+        await flash("Account temporarily locked. Try again later.", "error")
+    if result in {SignIn.LOCKED, SignIn.EXPIRED}:
+        return redirect(url_for_security("login"))
 
     return await render_template(
         "security/two_factor_verify_code.html",
@@ -1501,7 +1586,8 @@ async def wan_signin_response():
         and config.get("SECURITY_WAN_ALLOW_AS_MULTI_FACTOR", True)
     ):
         await _commit()
-        return await _start_second_factor(user)
+        await _start_second_factor(user)
+        return redirect(url_for_security("two_factor_token_validation"))
 
     return await _complete_login(user)
 

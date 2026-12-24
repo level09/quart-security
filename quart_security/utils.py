@@ -35,6 +35,14 @@ def normalize_email(value: str | None) -> str:
         return value  # not an address; it can only fail to match one
 
 
+def is_email(value: str) -> bool:
+    try:
+        validate_email(value, check_deliverability=False)
+    except EmailNotValidError:
+        return False
+    return True
+
+
 def naive_utcnow() -> datetime.datetime:
     """Return a naive UTC datetime while avoiding utcnow() deprecations."""
     return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
