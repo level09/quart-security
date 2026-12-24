@@ -6,6 +6,9 @@ import cbor2
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa
+from webauthn.registration.generate_registration_options import (
+    default_supported_pub_key_algs,
+)
 
 from quart_security.webauthn import bytes_to_base64url, credential_algorithm
 
@@ -59,7 +62,10 @@ async def test_real_registration_and_discoverable_signin(
     )
     registration = options(await start.get_data(as_text=True), "Registration")
     offered = [p["alg"] for p in registration["pubKeyCredParams"]]
-    assert offered == ([-48, -49, -50] if prefer else []) + [-8, -7, -257]
+    # webauthn adds classical algorithms between releases (3.1.0: ES384).
+    assert offered == ([-48, -49, -50] if prefer else []) + [
+        int(alg) for alg in default_supported_pub_key_algs
+    ]
     app_webauthn.config["SECURITY_WAN_PREFER_ML_DSA"] = not prefer
     auth_data = (
         hashlib.sha256(b"localhost").digest()
