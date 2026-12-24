@@ -55,7 +55,7 @@ async def test_auth_required_background_request_never_sets_next(app, client):
     assert page.headers["Location"] == "/login?next=/live"
 
 
-async def test_api_prefix_never_redirects(app, client):
+async def test_api_prefix_redirects_only_page_visits(app, client):
     @app.get("/api/live")
     @app.get("/apiary")
     @auth_required("session")
@@ -69,8 +69,16 @@ async def test_api_prefix_never_redirects(app, client):
 
     assert (await client.get("/api/live")).status_code == 302
     app.config["SECURITY_API_PREFIX"] = "/api/"
-    for headers in ({}, {"Accept": "*/*"}, {"Accept": "text/html"}):
+    html = "text/html,application/xhtml+xml,*/*;q=0.8"
+    for headers in (
+        {},
+        {"Accept": "*/*"},
+        {"Accept": "application/json, text/plain, */*"},
+        {"Accept": html, "Sec-Fetch-Mode": "cors"},
+    ):
         assert (await client.get("/api/live", headers=headers)).status_code == 401
+    page = await client.get("/api/live?a=1", headers={"Accept": html})
+    assert page.headers["Location"] == "/login?next=/api/live?a%3D1"
     assert (await client.get("/apiary")).status_code == 302
 
     await client.post(

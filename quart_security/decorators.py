@@ -17,6 +17,11 @@ def _is_navigation():
     mode = request.headers.get("Sec-Fetch-Mode")
     if mode and mode != "navigate":
         return False
+    api = current_app.config.get("SECURITY_API_PREFIX")
+    if api and request.path.startswith(api):
+        # A person following a download link: browsers name text/html, scripts
+        # send */* or nothing.
+        return "text/html" in request.headers.get("Accept", "")
     return "Accept" not in request.headers or request.accept_mimetypes.accept_html
 
 
@@ -31,12 +36,7 @@ def session_is_fresh() -> bool:
 
 def _send_to(endpoint):
     """Send a page visit to login or verify, and anything else a 401."""
-    api = current_app.config.get("SECURITY_API_PREFIX")
-    if (
-        (api and request.path.startswith(api))
-        or request.is_json
-        or not _is_navigation()
-    ):
+    if request.is_json or not _is_navigation():
         abort(401)
     # Only a GET can be replayed afterwards: a form POST would otherwise land
     # on its URL as a GET.

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [2.8.1] - 2026-12-24
+
+- Under `SECURITY_API_PREFIX`, a browser opening a URL as a page goes to the login page again and comes back after signing in. 2.8.0 answered 401 there too, so a download link showed an error once the session had expired.
+
 ## [2.8.0] - 2026-12-24
 
 - Add `SECURITY_API_PREFIX`. Under it, `auth_required` answers 401 to every signed-out or stale request. A client that sends no `Accept` header, or `*/*`, was redirected to the login page. Off by default.
