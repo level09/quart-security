@@ -141,6 +141,7 @@ Core:
 - `SECURITY_CSRF_PROTECT` (default: `True`)
 - `SECURITY_COOKIE_SECURE` (default: `True`; sets `SESSION_COOKIE_SECURE`)
 - `SECURITY_FRESHNESS` (default: `60` minutes)
+- `SECURITY_API_PREFIX` (default: `None`): a path prefix such as `/api/` where `auth_required` always answers 401 and never redirects to a page
 
 Session lifetime:
 - `PERMANENT_SESSION_LIFETIME` (Quart's setting) is an idle timeout: a session expires that long after its last request. Active sessions are extended at most every tenth of the lifetime (five minutes at most), which also rewrites a server-side session store's TTL or a signed cookie.

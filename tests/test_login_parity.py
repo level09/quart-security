@@ -55,6 +55,32 @@ async def test_auth_required_background_request_never_sets_next(app, client):
     assert page.headers["Location"] == "/login?next=/live"
 
 
+async def test_api_prefix_never_redirects(app, client):
+    @app.get("/api/live")
+    @app.get("/apiary")
+    @auth_required("session")
+    async def live():
+        return "live"
+
+    @app.get("/api/fresh")
+    @auth_required("session", fresh=True)
+    async def fresh():
+        return "fresh"
+
+    assert (await client.get("/api/live")).status_code == 302
+    app.config["SECURITY_API_PREFIX"] = "/api/"
+    for headers in ({}, {"Accept": "*/*"}, {"Accept": "text/html"}):
+        assert (await client.get("/api/live", headers=headers)).status_code == 401
+    assert (await client.get("/apiary")).status_code == 302
+
+    await client.post(
+        "/login", form={"email": "user@example.com", "password": "correct-password"}
+    )
+    assert (await client.get("/api/fresh")).status_code == 200
+    app.config["SECURITY_FRESHNESS"] = datetime.timedelta(seconds=-1)
+    assert (await client.get("/api/fresh")).status_code == 401
+
+
 async def test_password_that_normalizes_past_the_limit_still_verifies(app):
     password = "\ufdfa" * 228  # NFKD expands each to 18 characters
     context, _salt = app.extensions["quart_security_password"]

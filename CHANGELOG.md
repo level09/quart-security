@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [2.8.0] - 2026-12-24
+
+- Add `SECURITY_API_PREFIX`. Under it, `auth_required` answers 401 to every signed-out or stale request. A client that sends no `Accept` header, or `*/*`, was redirected to the login page. Off by default.
+
 ## [2.7.0] - 2026-12-24
 
 - Add `sign_in`, `verify_second_factor`, `register_account` and `csrf_token`: the steps behind `/login`, `/tf-validate`, `/register` and the form token, for apps that answer with JSON. The HTML routes now call the same functions and behave as before.

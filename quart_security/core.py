@@ -238,6 +238,7 @@ class Security:
             "SECURITY_WAN_EXPECTED_ORIGIN": None,
             "SECURITY_WAN_REQUIRE_USER_VERIFICATION": True,
             "SECURITY_FRESHNESS": timedelta(minutes=60),
+            "SECURITY_API_PREFIX": None,
             # Absolute session limit from sign-in, whatever the activity; OWASP's
             # range for a full-day application is 4 to 8 hours. None disables it.
             "SECURITY_SESSION_MAX_AGE": timedelta(hours=8),

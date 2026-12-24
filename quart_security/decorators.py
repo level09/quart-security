@@ -31,7 +31,12 @@ def session_is_fresh() -> bool:
 
 def _send_to(endpoint):
     """Send a page visit to login or verify, and anything else a 401."""
-    if request.is_json or not _is_navigation():
+    api = current_app.config.get("SECURITY_API_PREFIX")
+    if (
+        (api and request.path.startswith(api))
+        or request.is_json
+        or not _is_navigation()
+    ):
         abort(401)
     # Only a GET can be replayed afterwards: a form POST would otherwise land
     # on its URL as a GET.
